@@ -1,0 +1,55 @@
+name: Unpack KAREN AI archive
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "KAREN-AI-v0.2.zip"
+      - ".github/workflows/unpack-and-prepare.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Extract project archive
+        run: |
+          test -f KAREN-AI-v0.2.zip
+          mkdir -p .unpack
+          python - <<'PY'
+          import zipfile
+          with zipfile.ZipFile("KAREN-AI-v0.2.zip") as z:
+              for item in z.infolist():
+                  name = item.filename.replace("\\\\", "/")
+                  if name.startswith("/") or ".." in name.split("/"):
+                      raise SystemExit("Unsafe archive path: " + name)
+                  if name.startswith(".github/workflows/"):
+                      continue
+                  if name.endswith("/"):
+                      continue
+                  target = name
+                  import os
+                  os.makedirs(os.path.dirname(target) or ".", exist_ok=True)
+                  with z.open(item) as src, open(target, "wb") as dst:
+                      dst.write(src.read())
+          PY
+          rm -rf .unpack
+
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Extract KAREN AI project archive"
+            git push
+          else
+            echo "No extracted changes."
+          fi
