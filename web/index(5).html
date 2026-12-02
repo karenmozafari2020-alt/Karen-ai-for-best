@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KAREN AI</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <div class="brand">
+        <div class="logo">K</div>
+        <div>
+          <h1>KAREN AI</h1>
+          <small>هوش مصنوعی مستقل · نسخه آزمایشی ۰.۲</small>
+        </div>
+      </div>
+      <span id="status" class="pill">در حال اتصال...</span>
+    </header>
+
+    <main>
+      <section class="hero">
+        <p class="eyebrow">KAREN CORE / PRIVATE API</p>
+        <h2>سلام، من کارن هستم.</h2>
+        <p>یک نمونه مستقل و آزمایشی که با داده‌های آموزشی خودش کار می‌کند.</p>
+      </section>
+
+      <section class="chatbox">
+        <div id="messages" class="messages">
+          <div class="bubble bot">سلام! من KAREN AI هستم. هنوز در مرحله آزمایشی قرار دارم.</div>
+        </div>
+        <form id="chatForm">
+          <textarea id="message" rows="2" maxlength="3000"
+            placeholder="پیامت را بنویس..." required></textarea>
+          <button id="send" type="submit">ارسال ↗</button>
+        </form>
+        <p class="hint">پاسخ‌ها ممکن است اشتباه یا نامرتبط باشند؛ این مدل هنوز یک دستیار عمومی پیشرفته نیست.</p>
+      </section>
+
+      <section class="stats">
+        <div><b id="chars">—</b><span>کاراکتر آموزشی</span></div>
+        <div><b id="memories">—</b><span>حافظه ذخیره‌شده</span></div>
+        <div><b>۰.۲</b><span>نسخه</span></div>
+      </section>
+    </main>
+    <footer>KAREN AI · ساخته‌شده برای پروژه مستقل کارن</footer>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
