@@ -1,30 +1,47 @@
-# KAREN AI 0.2 — independent experimental model
+# KAREN AI v0.3 — Supabase Knowledge Memory
 
-No OpenAI/Google/third-party model API is used. KAREN CORE is a tiny character n-gram model whose transition counts are learned from the supplied corpus and administrator-added text.
+This is an experimental teachable knowledge/retrieval system, not a ChatGPT-scale model.
+It stores reusable question/answer skills in Supabase and retrieves a matching saved skill
+when a later message contains enough overlapping words.
 
-**Honest capability note:** this is not a ChatGPT-class assistant. It does not understand facts like a large transformer model and cannot reliably answer arbitrary questions. Training from scratch at ChatGPT scale is not feasible on free hosting. This release is a working learning prototype and a foundation for later experiments.
+## 1. Create the Supabase table
+Open Supabase Dashboard → SQL Editor and run `supabase/schema.sql`.
 
-## GitHub Actions auto-extract workflow
+## 2. Configure Render environment variables
+In Render → your KAREN AI service → Environment, add:
+- `SUPABASE_URL`: Project URL from Supabase Project Settings → API.
+- `SUPABASE_SERVICE_ROLE_KEY`: service-role/secret key from the same API settings.
+- `KAREN_API_TOKEN`: a long private admin token. Keep it secret.
 
-The workflow file is included at `.github/workflows/unpack-and-prepare.yml`.
-Important bootstrap step: GitHub Actions only runs workflow YAML files that already exist in the repository under `.github/workflows/`. Upload the ZIP, then add this one workflow file at that path (or upload the extracted workflow file). After that, each ZIP update triggers automatic extraction and commit.
+Do not put the service-role key in the website or commit it to GitHub.
+After saving variables, redeploy the service.
 
-The workflow extracts the archive into the repository root, preserving `.github` and `KAREN-AI-v0.2.zip`, then commits generated project files. Connect the repository to Render; Render will deploy when the generated files are pushed.
+## 3. Teach KAREN
+Open `/admin` on your deployed site.
+Enter `KAREN_API_TOKEN`, a sample trigger/question, keywords, and the complete answer.
+For example:
+- Trigger: `کد HTML یک وب‌سایت کامل بده`
+- Keywords: `html, وب سایت, سایت, css, javascript`
+- Answer: include the HTML/CSS/JS code and instructions.
 
-## Render deployment
-1. Create a GitHub repository named `KAREN-AI`.
-2. Upload `KAREN-AI-v0.2.zip` to the repository root.
-3. Add `.github/workflows/unpack-and-prepare.yml` to the repository (this one-time bootstrap is required).
-4. Run Actions once or update the ZIP; workflow extracts and commits project files.
-5. In Render, create a Web Service connected to this repository. Use the included `render.yaml` Blueprint if desired.
-6. Set a strong private `KAREN_API_TOKEN` in Render Environment. Never publish it in GitHub or the frontend.
-7. Render free services can sleep after inactivity. UptimeRobot checks `/health` but does not guarantee permanent uptime or bypass hosting limits.
+Click save. The skill is stored in Supabase and remains available across Render restarts.
+
+## 4. Chat
+When a later chat message is similar enough to a stored trigger/keyword, KAREN returns
+the stored answer. It currently retrieves an existing answer; it does not autonomously
+write new code or retrain neural-network weights. Add multiple carefully written examples
+to improve coverage.
 
 ## API
 - `GET /health`
 - `GET /api/status`
-- `POST /api/chat` with JSON `{"message":"سلام"}`
-- `POST /api/learn` with JSON `{"text":"...","source":"admin"}` and `Authorization: Bearer TOKEN`
-- `GET /api/memory` with the same authorization header
+- `POST /api/chat` with `{"message":"..."}`
+- `POST /api/teach` with Bearer admin token and `{"trigger":"...","answer":"...","keywords":["..."]}`
+- `GET /api/skills` with Bearer admin token
+- `GET /admin` teaching page
 
-The training text and SQLite memory are stored under `data/`. Render free filesystem is ephemeral; do not rely on it for durable learning. Use persistent storage/database for production.
+## Important
+The Supabase service-role key bypasses Row Level Security. Keep it only in Render's
+server-side environment variables. Free hosting storage may be temporary; Supabase is
+the persistent store for learned skills. Local SQLite conversation logs are only a
+secondary local log and may be lost when the host replaces its filesystem.

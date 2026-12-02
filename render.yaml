@@ -11,5 +11,9 @@ services:
         value: 3.11.11
       - key: KAREN_API_TOKEN
         generateValue: true
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
       - key: DATA_DIR
         value: data

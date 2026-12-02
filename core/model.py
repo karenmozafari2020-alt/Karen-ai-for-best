@@ -1,13 +1,12 @@
-"""KAREN CORE: a small character n-gram model trained from scratch.
-It is an educational prototype, not a modern general-purpose LLM.
-"""
+"""Small character n-gram fallback model. Not a general-purpose LLM."""
 from collections import defaultdict, Counter
 from pathlib import Path
 import random
 import re
 
+
 class TinyLanguageModel:
-    name = "KAREN-CORE-NGRAM-0.2"
+    name = "KAREN-CORE-NGRAM-0.3"
 
     def __init__(self, corpus_path, order=4):
         self.path = Path(corpus_path)
@@ -15,9 +14,8 @@ class TinyLanguageModel:
         self.order = order
         if not self.path.exists():
             self.path.write_text(
-                "سلام! من کارن ای‌آی هستم. من یک مدل آزمایشی مستقل هستم. "
-                "برای بهتر شدن به داده آموزشی باکیفیت نیاز دارم.\n",
-                encoding="utf-8"
+                "سلام! من کارن هستم. برای پاسخ بهتر باید مهارت‌های مرتبط به من آموزش داده شود.\n",
+                encoding="utf-8",
             )
         self.transitions = defaultdict(Counter)
         self.character_count = 0
@@ -40,27 +38,8 @@ class TinyLanguageModel:
         self.train()
         return len(cleaned)
 
-    def generate(self, prompt, context=None, max_chars=700):
-        if not self.transitions:
-            return "هنوز داده آموزشی ندارم. مدیر می‌تواند از بخش آموزش به من متن اضافه کند."
-        # Prompt/context seed generation; this prototype imitates character patterns.
-        seed = " ".join((context or [])[-2:] + [prompt])
-        window = (" " * self.order + seed)[-self.order:]
-        out = []
-        for _ in range(max_chars):
-            choices = self.transitions.get(window)
-            if not choices:
-                window = " " * self.order
-                choices = self.transitions.get(window)
-                if not choices:
-                    break
-            chars, weights = zip(*choices.items())
-            nxt = random.choices(chars, weights=weights, k=1)[0]
-            out.append(nxt)
-            window = (window + nxt)[-self.order:]
-            if len(out) > 100 and nxt in "؟.!\\n":
-                break
-        answer = "".join(out).strip()
-        if len(answer) < 3:
-            return "هنوز برای این سؤال داده آموزشی کافی ندارم. لطفاً دانش مرتبطی به من آموزش بده."
-        return answer
+    def generate(self, prompt, context=None, max_chars=500):
+        return (
+            "برای این درخواست هنوز مهارت مشخصی به من آموزش داده نشده است. "
+            "مدیر می‌تواند نمونه سؤال و پاسخ درست را در بخش آموزش ثبت کند."
+        )
