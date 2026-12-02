@@ -86,4 +86,3 @@ def memory_list(authorization: str | None = Header(default=None), limit: int = 2
 @app.get("/docs-link")
 def docs_link():
     return {"docs": "/docs", "health": "/health"}
-
