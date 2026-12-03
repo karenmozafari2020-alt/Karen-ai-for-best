@@ -202,7 +202,11 @@ def health():
 
 @app.get("/api/status")
 def status():
-    return {"name":APP_NAME,"version":VERSION,"knowledge_items":len(get_knowledge()),
+    # Keep the status indicator fast: do not wait for a remote Supabase request.
+    con = db()
+    count = con.execute("SELECT COUNT(*) FROM local_knowledge").fetchone()[0]
+    con.close()
+    return {"name":APP_NAME,"version":VERSION,"knowledge_items":count,
             "supabase_configured":sb_ready(),
             "learning_mode":"research + retrieval + reviewed memory",
             "model_note":"No neural model training is performed in v0.4."}

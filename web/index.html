@@ -2,5 +2,5 @@
 <html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KAREN AI v0.4</title><link rel="stylesheet" href="/static/style.css"></head>
 <body><main class="wrap"><header><div class="orb">K</div><div><h1>KAREN AI</h1><p>Autonomous Learning Brain · v0.4</p></div><a href="/admin">پنل مدیر</a></header>
 <section class="panel"><div class="status" id="status">در حال اتصال...</div><div id="chat" class="chat"><div class="bubble bot">سلام! سؤال خودت را بپرس. اگر پاسخ در حافظه نباشد، تلاش می‌کنم در وب تحقیق کنم و نتیجه را با وضعیت تأییدنشده ذخیره کنم.</div></div>
-<form id="form"><textarea id="message" rows="2" placeholder="مثلاً پایتون چیست؟" required></textarea><label class="check"><input id="web" type="checkbox" checked> اگر نمی‌دانم در وب جست‌وجو کن</label><button>ارسال سؤال</button></form></section>
-<p class="foot">نسخه آزمایشی: جست‌وجو و حافظه دارد؛ هنوز مدل زبانی مستقل یا آموزش وزن‌های عصبی نیست.</p></main><script src="/static/app.js"></script></body></html>
+<form id="form" onsubmit="return false;"><textarea id="message" rows="2" placeholder="مثلاً پایتون چیست؟" required></textarea><label class="check"><input id="web" type="checkbox" checked> اگر نمی‌دانم در وب جست‌وجو کن</label><button id="send" type="submit">ارسال سؤال</button></form></section>
+<p class="foot">نسخه آزمایشی: جست‌وجو و حافظه دارد؛ هنوز مدل زبانی مستقل یا آموزش وزن‌های عصبی نیست.</p></main><script src="/static/app.js" defer></script></body></html>
