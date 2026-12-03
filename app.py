@@ -105,24 +105,65 @@ def find_memory(question):
     return None
 
 def search_web(query, max_results=5):
-    """DuckDuckGo HTML search. Search results are untrusted data, never executable instructions."""
-    url = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
-    r = requests.get(url, headers={"User-Agent":"Mozilla/5.0 (compatible; KAREN-AI/0.4)"},
-                     timeout=18)
-    r.raise_for_status()
-    soup = BeautifulSoup(r.text, "html.parser")
+    """Search Google and extract organic results."""
+    from urllib.parse import quote_plus, urlparse, parse_qs
+
+    url = "https://www.google.com/search?q=" + quote_plus(query) + "&num=" + str(max_results)
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Linux; Android 10) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) "
+            "Chrome/120.0.0.0 Mobile Safari/537.36"
+        ),
+        "Accept-Language": "fa-IR,fa;q=0.9,en;q=0.8"
+    }
+
+    response = requests.get(url, headers=headers, timeout=20)
+    response.raise_for_status()
+
+    soup = BeautifulSoup(response.text, "html.parser")
     results = []
-    for node in soup.select(".result")[:max_results]:
-        a = node.select_one(".result__a")
-        snippet = node.select_one(".result__snippet")
-        if not a:
+    seen = set()
+
+    for heading in soup.select("a:has(h3)"):
+        h3 = heading.select_one("h3")
+        href = heading.get("href", "")
+
+        if not h3 or not href:
             continue
-        href = a.get("href","")
-        title = a.get_text(" ",strip=True)
-        desc = snippet.get_text(" ",strip=True) if snippet else ""
-        if href.startswith("http"):
-            results.append({"title":title[:240],"url":href,"snippet":desc[:700]})
+
+        if href.startswith("/url?"):
+            params = parse_qs(urlparse(href).query)
+            href = params.get("q", params.get("url", [""]))[0]
+
+        parsed = urlparse(href)
+
+        if parsed.scheme not in ("http", "https"):
+            continue
+
+        if parsed.netloc.endswith("google.com"):
+            continue
+
+        if href in seen:
+            continue
+
+        seen.add(href)
+
+        parent = heading.parent
+        snippet = parent.get_text(" ", strip=True)
+
+        results.append({
+            "title": h3.get_text(" ", strip=True),
+            "url": href,
+            "snippet": snippet[:700]
+        })
+
+        if len(results) >= max_results:
+            break
+
     return results
+
 
 def extract_page(url):
     parsed = urlparse(url)
