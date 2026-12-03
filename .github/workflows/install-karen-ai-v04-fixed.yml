@@ -1,0 +1,50 @@
+name: Install KAREN AI v0.4 Fixed
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check ZIP file
+        run: |
+          test -f KAREN-AI-v0.4-FIXED-NO-RELOAD.zip || {
+            echo "ZIP not found in repository root."
+            echo "Upload KAREN-AI-v0.4-FIXED-NO-RELOAD.zip to the repository root first."
+            exit 1
+          }
+
+      - name: Extract fixed project
+        run: |
+          python - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path
+
+          archive = Path("KAREN-AI-v0.4-FIXED-NO-RELOAD.zip")
+          with ZipFile(archive) as z:
+              for item in z.infolist():
+                  path = Path(item.filename)
+                  if path.is_absolute() or ".." in path.parts:
+                      raise SystemExit(f"Unsafe ZIP path: {item.filename}")
+              z.extractall(".")
+          PY
+
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app.py requirements.txt .python-version render.yaml .gitignore .env.example README.md supabase web
+          if git diff --cached --quiet; then
+            echo "No project changes to commit."
+          else
+            git commit -m "Install KAREN AI v0.4 fixed no-reload version"
+            git push
+          fi
