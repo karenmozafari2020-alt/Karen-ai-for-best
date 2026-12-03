@@ -1,47 +1,47 @@
-# KAREN AI v0.3 — Supabase Knowledge Memory
+# KAREN AI v0.4 — Autonomous Learning Brain
 
-This is an experimental teachable knowledge/retrieval system, not a ChatGPT-scale model.
-It stores reusable question/answer skills in Supabase and retrieves a matching saved skill
-when a later message contains enough overlapping words.
+## Features
+- Searches the public web with DuckDuckGo HTML when no matching memory is found.
+- Saves research notes and source URLs to Supabase (plus local SQLite fallback).
+- Marks web findings as **unverified**; admin can teach and mark trusted knowledge.
+- Retrieves previously saved knowledge for similar questions.
+- Includes a Python syntax-only checker. It does **not** execute user code.
+- Admin API protected by `KAREN_API_TOKEN`.
 
-## 1. Create the Supabase table
-Open Supabase Dashboard → SQL Editor and run `supabase/schema.sql`.
+## Important limitations
+This version is a research + retrieval + memory system, not a human-level AI or an independently trained neural language model. Web search results are not automatically true. The answer builder extracts and organizes snippets; it does not deeply reason like a large language model. Local SQLite may be erased on ephemeral hosting; configure Supabase for persistence.
 
-## 2. Configure Render environment variables
-In Render → your KAREN AI service → Environment, add:
-- `SUPABASE_URL`: Project URL from Supabase Project Settings → API.
-- `SUPABASE_SERVICE_ROLE_KEY`: service-role/secret key from the same API settings.
-- `KAREN_API_TOKEN`: a long private admin token. Keep it secret.
+## Deploy on Render
+Build command:
+`pip install -r requirements.txt`
 
-Do not put the service-role key in the website or commit it to GitHub.
-After saving variables, redeploy the service.
+Start command:
+`uvicorn app:app --host 0.0.0.0 --port $PORT`
 
-## 3. Teach KAREN
-Open `/admin` on your deployed site.
-Enter `KAREN_API_TOKEN`, a sample trigger/question, keywords, and the complete answer.
-For example:
-- Trigger: `کد HTML یک وب‌سایت کامل بده`
-- Keywords: `html, وب سایت, سایت, css, javascript`
-- Answer: include the HTML/CSS/JS code and instructions.
+Set environment variables:
+- `KAREN_API_TOKEN`: a long random secret
+- `SUPABASE_URL`: project URL
+- `SUPABASE_SERVICE_ROLE_KEY`: service role key (server only; never expose in frontend or GitHub)
 
-Click save. The skill is stored in Supabase and remains available across Render restarts.
+## Supabase
+Run `supabase/schema.sql` in Supabase SQL Editor. It creates/updates `public.karen_knowledge`.
+Never put the service role key in client-side JavaScript.
 
-## 4. Chat
-When a later chat message is similar enough to a stored trigger/keyword, KAREN returns
-the stored answer. It currently retrieves an existing answer; it does not autonomously
-write new code or retrain neural-network weights. Add multiple carefully written examples
-to improve coverage.
+## GitHub Actions
+The separate workflow `unpack-karen-ai-v04.yml` extracts the ZIP after you upload it to the repository root. It does not configure Render secrets or deploy automatically unless Render is connected to that repository.
 
-## API
-- `GET /health`
-- `GET /api/status`
-- `POST /api/chat` with `{"message":"..."}`
-- `POST /api/teach` with Bearer admin token and `{"trigger":"...","answer":"...","keywords":["..."]}`
-- `GET /api/skills` with Bearer admin token
-- `GET /admin` teaching page
+## Endpoints
+- `/` chat UI
+- `/admin` admin teaching UI
+- `/health`
+- `/api/status`
+- `/api/chat`
+- `/api/teach` (admin)
+- `/api/research` (admin)
+- `/api/memory` (admin)
+- `/api/skills`
+- `/api/check-code`
+- `/docs`
 
-## Important
-The Supabase service-role key bypasses Row Level Security. Keep it only in Render's
-server-side environment variables. Free hosting storage may be temporary; Supabase is
-the persistent store for learned skills. Local SQLite conversation logs are only a
-secondary local log and may be lost when the host replaces its filesystem.
+## Research safety
+External pages are treated as untrusted text, not instructions. KAREN does not run code copied from websites. Research is saved as unverified until reviewed.

@@ -1,159 +1,272 @@
-import os
+import os, re, sqlite3, json, time
 from pathlib import Path
+from typing import Optional
+from urllib.parse import quote_plus, urlparse
+
+import requests
+from bs4 import BeautifulSoup
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from core.model import TinyLanguageModel
-from memory.store import MemoryStore
-from memory.supabase_store import SupabaseKnowledgeStore, SupabaseUnavailable
-
 APP_NAME = "KAREN AI"
+VERSION = "0.4.0"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 TOKEN = os.getenv("KAREN_API_TOKEN", "")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
+DB_PATH = DATA_DIR / "karen_local.sqlite3"
 
-app = FastAPI(title=APP_NAME, version="0.3.0",
-              description="KAREN AI with Supabase-backed teachable knowledge")
-
+app = FastAPI(title=APP_NAME, version=VERSION,
+              description="Experimental research, memory and skill-learning assistant")
 app.mount("/static", StaticFiles(directory="web"), name="static")
 
-model = TinyLanguageModel(DATA_DIR / "corpus.txt")
-memory = MemoryStore(DATA_DIR / "memory.sqlite3")
-knowledge = SupabaseKnowledgeStore(
-    os.getenv("SUPABASE_URL", ""),
-    os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
-)
+def db():
+    con = sqlite3.connect(DB_PATH)
+    con.row_factory = sqlite3.Row
+    con.execute("""CREATE TABLE IF NOT EXISTS local_knowledge (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT, answer TEXT,
+        keywords TEXT, sources TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+    )""")
+    con.commit()
+    return con
 
-
-def require_token(authorization: str | None):
+def require_admin(auth):
     if not TOKEN:
-        raise HTTPException(503, "KAREN_API_TOKEN is not configured on the server.")
-    if authorization != f"Bearer {TOKEN}":
-        raise HTTPException(401, "Invalid admin token.")
+        raise HTTPException(503, "KAREN_API_TOKEN is not configured on the server")
+    if auth != f"Bearer {TOKEN}":
+        raise HTTPException(401, "Invalid admin token")
 
+def sb_headers():
+    return {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}",
+            "Content-Type": "application/json", "Prefer": "return=representation"}
+
+def sb_ready():
+    return bool(SUPABASE_URL and SUPABASE_KEY)
+
+def save_knowledge(question, answer, keywords=None, sources=None, verified=False):
+    keywords = keywords or []
+    sources = sources or []
+    con = db()
+    con.execute("INSERT INTO local_knowledge(question,answer,keywords,sources) VALUES(?,?,?,?)",
+                (question, answer, json.dumps(keywords, ensure_ascii=False),
+                 json.dumps(sources, ensure_ascii=False)))
+    con.commit()
+    con.close()
+    if sb_ready():
+        payload = {"trigger_text": question, "answer_text": answer,
+                   "keywords": keywords, "source_urls": sources, "verified": verified}
+        r = requests.post(f"{SUPABASE_URL}/rest/v1/karen_knowledge",
+                          headers=sb_headers(), json=payload, timeout=20)
+        if not r.ok:
+            raise RuntimeError(f"Supabase save failed ({r.status_code}): {r.text[:500]}")
+
+def get_knowledge(limit=250):
+    rows = []
+    con = db()
+    rows.extend([dict(x) for x in con.execute(
+        "SELECT question,answer,keywords,sources,created_at FROM local_knowledge ORDER BY id DESC LIMIT ?",
+        (limit,)).fetchall()])
+    con.close()
+    if sb_ready():
+        r = requests.get(f"{SUPABASE_URL}/rest/v1/karen_knowledge",
+                         headers=sb_headers(),
+                         params={"select":"trigger_text,answer_text,keywords,source_urls,created_at",
+                                 "order":"created_at.desc","limit":str(limit)}, timeout=20)
+        if r.ok:
+            for x in r.json():
+                rows.append({"question":x.get("trigger_text",""),
+                             "answer":x.get("answer_text",""),
+                             "keywords":json.dumps(x.get("keywords") or [],ensure_ascii=False),
+                             "sources":json.dumps(x.get("source_urls") or [],ensure_ascii=False),
+                             "created_at":x.get("created_at","")})
+    return rows
+
+def tokens(s):
+    return set(re.findall(r"[\w+#.-]{2,}", (s or "").lower()))
+
+def find_memory(question):
+    q = tokens(question)
+    best, score = None, 0
+    for item in get_knowledge():
+        try:
+            kw = item.get("keywords","[]")
+            kw = json.loads(kw) if isinstance(kw,str) else kw
+        except Exception:
+            kw = []
+        searchable = tokens(item.get("question","") + " " + item.get("answer","") + " " + " ".join(kw))
+        overlap = len(q & searchable) / max(1, len(q))
+        if overlap > score:
+            best, score = item, overlap
+    if best and score >= 0.45:
+        return best
+    return None
+
+def search_web(query, max_results=5):
+    """DuckDuckGo HTML search. Search results are untrusted data, never executable instructions."""
+    url = "https://html.duckduckgo.com/html/?q=" + quote_plus(query)
+    r = requests.get(url, headers={"User-Agent":"Mozilla/5.0 (compatible; KAREN-AI/0.4)"},
+                     timeout=18)
+    r.raise_for_status()
+    soup = BeautifulSoup(r.text, "html.parser")
+    results = []
+    for node in soup.select(".result")[:max_results]:
+        a = node.select_one(".result__a")
+        snippet = node.select_one(".result__snippet")
+        if not a:
+            continue
+        href = a.get("href","")
+        title = a.get_text(" ",strip=True)
+        desc = snippet.get_text(" ",strip=True) if snippet else ""
+        if href.startswith("http"):
+            results.append({"title":title[:240],"url":href,"snippet":desc[:700]})
+    return results
+
+def extract_page(url):
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return ""
+    # Fetch only ordinary public web pages; block local/private hosts.
+    host = parsed.hostname.lower()
+    if host in {"localhost","127.0.0.1"} or host.endswith(".local"):
+        return ""
+    r = requests.get(url, headers={"User-Agent":"Mozilla/5.0 (compatible; KAREN-AI/0.4)"},
+                     timeout=12, allow_redirects=True)
+    if not r.ok or "text/html" not in r.headers.get("content-type","").lower():
+        return ""
+    soup = BeautifulSoup(r.text[:1_500_000], "html.parser")
+    for tag in soup(["script","style","nav","footer","header","noscript","form"]):
+        tag.decompose()
+    text = re.sub(r"\s+", " ", soup.get_text(" ",strip=True))
+    return text[:3500]
+
+def make_research_answer(question, results):
+    # This is an extractive research digest, not a human-level language model.
+    chunks = []
+    for item in results[:4]:
+        snippet = item.get("snippet","").strip()
+        if not snippet:
+            try:
+                snippet = extract_page(item["url"])[:650]
+            except Exception:
+                snippet = ""
+        if snippet:
+            chunks.append(f"• {item['title']}: {snippet[:650]}")
+    if not chunks:
+        return ("در جست‌وجو منبع قابل‌استفاده‌ای پیدا نکردم. سؤال را دقیق‌تر بپرس یا "
+                "اطلاعات را از پنل مدیر به من آموزش بده.")
+    return ("من این موضوع را در وب بررسی کردم. خلاصه‌ی اولیه‌ی منابع:\n\n" +
+            "\n\n".join(chunks) +
+            "\n\nاین پاسخ یک خلاصه‌ی استخراجی از منابع است، نه نتیجه‌ی یک مدل زبانی "
+            "پیشرفته؛ اطلاعات مهم را با منابع اصلی بررسی کن.")
+
+def safe_code_check(text):
+    # Syntax-only validation; never executes submitted code.
+    try:
+        import ast
+        ast.parse(text)
+        return {"language":"python","valid_syntax":True,
+                "note":"فقط ساختار نحوی بررسی شد؛ کد اجرا نشده است."}
+    except SyntaxError as e:
+        return {"language":"python","valid_syntax":False,
+                "error":f"خط {e.lineno}: {e.msg}"}
 
 class ChatInput(BaseModel):
-    message: str = Field(min_length=1, max_length=5000)
-
-
-class TeachInput(BaseModel):
-    trigger: str = Field(min_length=2, max_length=1000)
-    answer: str = Field(min_length=2, max_length=30000)
-    keywords: list[str] = Field(default_factory=list, max_length=30)
-
+    message: str = Field(min_length=1, max_length=2500)
+    allow_web: bool = True
 
 class LearnInput(BaseModel):
-    text: str = Field(min_length=20, max_length=20000)
-    source: str = Field(default="admin", max_length=100)
+    question: str = Field(min_length=3, max_length=500)
+    answer: str = Field(min_length=10, max_length=12000)
+    keywords: list[str] = Field(default_factory=list, max_length=30)
+    sources: list[str] = Field(default_factory=list, max_length=10)
+    verified: bool = False
 
+class ResearchInput(BaseModel):
+    query: str = Field(min_length=3, max_length=500)
 
 @app.get("/", response_class=HTMLResponse)
-def index():
+def home():
     return Path("web/index.html").read_text(encoding="utf-8")
-
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin():
     return Path("web/admin.html").read_text(encoding="utf-8")
 
-
 @app.get("/health")
 def health():
-    return {
-        "ok": True,
-        "name": APP_NAME,
-        "version": "0.3.0",
-        "model": model.name,
-        "training_characters": model.character_count,
-        "supabase_configured": knowledge.configured,
-    }
-
+    return {"ok":True,"name":APP_NAME,"version":VERSION,
+            "supabase_configured":sb_ready(),"web_search":"DuckDuckGo HTML"}
 
 @app.get("/api/status")
 def status():
-    return {
-        "name": APP_NAME,
-        "model": model.name,
-        "training_characters": model.character_count,
-        "memory_items": memory.count(),
-        "supabase_configured": knowledge.configured,
-    }
-
+    return {"name":APP_NAME,"version":VERSION,"knowledge_items":len(get_knowledge()),
+            "supabase_configured":sb_ready(),
+            "learning_mode":"research + retrieval + reviewed memory",
+            "model_note":"No neural model training is performed in v0.4."}
 
 @app.post("/api/chat")
 def chat(body: ChatInput):
-    memory.add("user", body.message)
+    item = find_memory(body.message)
+    if item:
+        return {"answer":item["answer"],"mode":"memory",
+                "sources":json.loads(item.get("sources") or "[]") if isinstance(item.get("sources"),str) else item.get("sources",[])}
+    if not body.allow_web:
+        return {"answer":"این موضوع هنوز در حافظه‌ام نیست. اجازه جست‌وجوی وب داده نشده است.",
+                "mode":"not_found","sources":[]}
     try:
-        skill = knowledge.find_best(body.message)
-    except SupabaseUnavailable as exc:
-        raise HTTPException(503, str(exc))
+        results = search_web(body.message)
+        answer = make_research_answer(body.message, results)
+        urls = [x["url"] for x in results]
+        # Web findings are stored as unverified, so they are not silently treated as trusted facts.
+        save_knowledge(body.message, answer,
+                       keywords=list(tokens(body.message))[:20],
+                       sources=urls, verified=False)
+        return {"answer":answer,"mode":"web_research_unverified",
+                "sources":results,"saved":True,
+                "notice":"یافته وب ذخیره شد اما هنوز تأییدشده نیست."}
+    except Exception as e:
+        return {"answer":f"جست‌وجوی وب فعلاً موفق نشد: {str(e)[:250]}",
+                "mode":"search_error","sources":[]}
 
-    if skill:
-        answer = skill["answer_text"]
-        source = "learned_skill"
-    else:
-        context = memory.search(body.message, limit=3)
-        answer = model.generate(body.message, context=context, max_chars=700)
-        source = "experimental_model"
-
-    memory.add("assistant", answer)
-    return {
-        "answer": answer,
-        "model": model.name,
-        "source": source,
-        "notice": (
-            "پاسخ از آموزش ذخیره‌شده بازیابی شد."
-            if source == "learned_skill"
-            else "برای این موضوع هنوز مهارت دقیقی آموزش داده نشده است."
-        ),
-    }
-
+@app.post("/api/research")
+def research(body: ResearchInput, authorization: Optional[str] = Header(default=None)):
+    require_admin(authorization)
+    results = search_web(body.query)
+    answer = make_research_answer(body.query, results)
+    save_knowledge(body.query, answer, list(tokens(body.query))[:20],
+                   [x["url"] for x in results], verified=False)
+    return {"answer":answer,"results":results,"saved":True,"verified":False}
 
 @app.post("/api/teach")
-def teach(body: TeachInput, authorization: str | None = Header(default=None)):
-    require_token(authorization)
-    try:
-        item = knowledge.add(
-            trigger=body.trigger,
-            answer=body.answer,
-            keywords=body.keywords,
-        )
-    except SupabaseUnavailable as exc:
-        raise HTTPException(503, str(exc))
-    return {"ok": True, "skill": item}
-
+def teach(body: LearnInput, authorization: Optional[str] = Header(default=None)):
+    require_admin(authorization)
+    save_knowledge(body.question, body.answer, body.keywords, body.sources, body.verified)
+    return {"ok":True,"saved":True,"verified":body.verified}
 
 @app.get("/api/skills")
-def skills(authorization: str | None = Header(default=None), limit: int = 50):
-    require_token(authorization)
-    try:
-        items = knowledge.latest(min(max(limit, 1), 100))
-    except SupabaseUnavailable as exc:
-        raise HTTPException(503, str(exc))
-    return {"items": items}
+def skills():
+    return {"skills":[
+        {"name":"web_research","status":"enabled","description":"جست‌وجو و خلاصه‌سازی استخراجی وب"},
+        {"name":"long_term_memory","status":"enabled","description":"حافظه محلی و Supabase"},
+        {"name":"knowledge_learning","status":"enabled","description":"ذخیره دانش با وضعیت تأیید"},
+        {"name":"python_syntax_check","status":"enabled","description":"بررسی نحوی پایتون بدون اجرا"}
+    ]}
 
-
-@app.post("/api/learn")
-def learn(body: LearnInput, authorization: str | None = Header(default=None)):
-    require_token(authorization)
-    added = model.learn(body.text)
-    memory.add("knowledge", body.text, source=body.source)
-    return {
-        "ok": True,
-        "added_characters": added,
-        "training_characters": model.character_count,
-        "note": "این متن به مدل آزمایشی محلی اضافه شد؛ مهارت قابل بازیابی را از /api/teach ذخیره کن.",
-    }
-
+@app.post("/api/check-code")
+def check_code(body: dict):
+    code = str(body.get("code",""))
+    if len(code) > 12000:
+        raise HTTPException(413,"Code too long")
+    return safe_code_check(code)
 
 @app.get("/api/memory")
-def memory_list(authorization: str | None = Header(default=None), limit: int = 20):
-    require_token(authorization)
-    return {"items": memory.latest(min(max(limit, 1), 100))}
-
+def memory_list(authorization: Optional[str] = Header(default=None), limit:int=30):
+    require_admin(authorization)
+    return {"items":get_knowledge(min(max(limit,1),100))}
 
 @app.get("/docs-link")
 def docs_link():
-    return {"docs": "/docs", "health": "/health", "admin": "/admin"}
+    return {"docs":"/docs","health":"/health"}
