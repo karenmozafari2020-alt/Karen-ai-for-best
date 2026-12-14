@@ -1,0 +1,49 @@
+name: Replace KAREN AI project files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  replace-project:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Extract and replace project files
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARCHIVE="KAREN-AI-v0.4.1-REBUILT.zip"
+
+          if [ ! -f "$ARCHIVE" ]; then
+            echo "ERROR: Upload $ARCHIVE to the repository root first."
+            exit 1
+          fi
+
+          mkdir -p .karen-ai-update
+          unzip -oq "$ARCHIVE" -d .karen-ai-update
+
+          # Remove the previous application files, then install the ZIP contents.
+          rm -rf core memory web supabase
+          rm -f app.py requirements.txt render.yaml .python-version .env.example .gitignore README.md
+          cp -a .karen-ai-update/. .
+          rm -rf .karen-ai-update
+
+          git status --short
+
+      - name: Commit replacement
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No file changes to commit."
+          else
+            git commit -m "Replace KAREN AI files with v0.4.1"
+            git push
+          fi
