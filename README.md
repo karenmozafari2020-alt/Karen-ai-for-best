@@ -1,47 +1,28 @@
-# KAREN AI v0.4 — Autonomous Learning Brain
+# KAREN AI v0.4.1 — rebuilt
 
-## Features
-- Searches the public web with DuckDuckGo HTML when no matching memory is found.
-- Saves research notes and source URLs to Supabase (plus local SQLite fallback).
-- Marks web findings as **unverified**; admin can teach and mark trusted knowledge.
-- Retrieves previously saved knowledge for similar questions.
-- Includes a Python syntax-only checker. It does **not** execute user code.
-- Admin API protected by `KAREN_API_TOKEN`.
+A small research + retrieval + memory application. It is not a trained large language model.
 
-## Important limitations
-This version is a research + retrieval + memory system, not a human-level AI or an independently trained neural language model. Web search results are not automatically true. The answer builder extracts and organizes snippets; it does not deeply reason like a large language model. Local SQLite may be erased on ephemeral hosting; configure Supabase for persistence.
+## What changed
+- Search tries several named DDGS backends independently; a failure in one does not stop the others.
+- Wikipedia is not requested as a search backend.
+- Empty/error search results are never stored as knowledge.
+- Supabase failures do not erase or block local SQLite memory.
+- Memory results prioritize verified entries.
+- Chat UI uses a button click handler (not form submission), preventing page reloads.
+- Status and error messages are clearer.
 
-## Deploy on Render
-Build command:
-`pip install -r requirements.txt`
+## Render
+Build: `pip install -r requirements.txt`
+Start: `uvicorn app:app --host 0.0.0.0 --port $PORT`
 
-Start command:
-`uvicorn app:app --host 0.0.0.0 --port $PORT`
-
-Set environment variables:
-- `KAREN_API_TOKEN`: a long random secret
-- `SUPABASE_URL`: project URL
-- `SUPABASE_SERVICE_ROLE_KEY`: service role key (server only; never expose in frontend or GitHub)
+Set `KAREN_API_TOKEN`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` in Render Environment.
+Never put the service-role key in browser JavaScript or commit it to GitHub.
 
 ## Supabase
-Run `supabase/schema.sql` in Supabase SQL Editor. It creates/updates `public.karen_knowledge`.
-Never put the service role key in client-side JavaScript.
-
-## GitHub Actions
-The separate workflow `unpack-karen-ai-v04.yml` extracts the ZIP after you upload it to the repository root. It does not configure Render secrets or deploy automatically unless Render is connected to that repository.
+Run `supabase/schema.sql` in the Supabase SQL Editor. It upgrades the existing table without deleting rows.
 
 ## Endpoints
-- `/` chat UI
-- `/admin` admin teaching UI
-- `/health`
-- `/api/status`
-- `/api/chat`
-- `/api/teach` (admin)
-- `/api/research` (admin)
-- `/api/memory` (admin)
-- `/api/skills`
-- `/api/check-code`
-- `/docs`
+`/`, `/admin`, `/health`, `/api/status`, `/api/chat`, `/api/teach`, `/api/research`, `/api/memory`, `/api/skills`, `/api/check-code`, `/docs`.
 
-## Research safety
-External pages are treated as untrusted text, not instructions. KAREN does not run code copied from websites. Research is saved as unverified until reviewed.
+## Honest limitations
+KAREN v0.4.1 searches, extracts snippets, stores information, and retrieves similar memories. It does not train neural-network weights or reason like a frontier LLM. Search providers can still be unreachable if Render's outbound DNS/network is failing. Search findings remain unverified until an administrator reviews them.

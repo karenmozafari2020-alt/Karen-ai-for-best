@@ -1,181 +1,227 @@
-import os, re, sqlite3, json, time
+import os
+import re
+import json
+import sqlite3
+import socket
+import ipaddress
 from pathlib import Path
 from typing import Optional
-from urllib.parse import quote_plus, urlparse
+from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
+from ddgs import DDGS
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 APP_NAME = "KAREN AI"
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-TOKEN = os.getenv("KAREN_API_TOKEN", "")
-SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 DB_PATH = DATA_DIR / "karen_local.sqlite3"
+TOKEN = os.getenv("KAREN_API_TOKEN", "").strip()
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+SEARCH_BACKENDS = ("duckduckgo", "bing", "brave", "google")
 
 app = FastAPI(title=APP_NAME, version=VERSION,
-              description="Experimental research, memory and skill-learning assistant")
+              description="Experimental web research and knowledge retrieval")
 app.mount("/static", StaticFiles(directory="web"), name="static")
 
 def db():
     con = sqlite3.connect(DB_PATH)
     con.row_factory = sqlite3.Row
     con.execute("""CREATE TABLE IF NOT EXISTS local_knowledge (
-        id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT, answer TEXT,
-        keywords TEXT, sources TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        question TEXT NOT NULL, answer TEXT NOT NULL,
+        keywords TEXT NOT NULL DEFAULT '[]', sources TEXT NOT NULL DEFAULT '[]',
+        verified INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP
     )""")
+    # Upgrade an older local database safely.
+    cols = {row[1] for row in con.execute("PRAGMA table_info(local_knowledge)")}
+    if "verified" not in cols:
+        con.execute("ALTER TABLE local_knowledge ADD COLUMN verified INTEGER NOT NULL DEFAULT 0")
     con.commit()
     return con
-
-def require_admin(auth):
-    if not TOKEN:
-        raise HTTPException(503, "KAREN_API_TOKEN is not configured on the server")
-    if auth != f"Bearer {TOKEN}":
-        raise HTTPException(401, "Invalid admin token")
-
-def sb_headers():
-    return {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}",
-            "Content-Type": "application/json", "Prefer": "return=representation"}
 
 def sb_ready():
     return bool(SUPABASE_URL and SUPABASE_KEY)
 
+def sb_headers():
+    return {"apikey": SUPABASE_KEY, "Authorization": "Bearer " + SUPABASE_KEY,
+            "Content-Type": "application/json"}
+
+def require_admin(auth):
+    if not TOKEN:
+        raise HTTPException(503, "KAREN_API_TOKEN در تنظیمات Render ثبت نشده است.")
+    if auth != "Bearer " + TOKEN:
+        raise HTTPException(401, "توکن مدیر نادرست است.")
+
+def normalize(text):
+    text = (text or "").lower().replace("ي", "ی").replace("ك", "ک")
+    return re.sub(r"\s+", " ", text).strip()
+
+def tokens(text):
+    return set(re.findall(r"[\w+#.-]{2,}", normalize(text)))
+
 def save_knowledge(question, answer, keywords=None, sources=None, verified=False):
-    keywords = keywords or []
-    sources = sources or []
+    question, answer = question.strip(), answer.strip()
+    if not question or not answer:
+        raise ValueError("پرسش و پاسخ خالی قابل ذخیره نیست.")
+    keywords = list(dict.fromkeys(str(x).strip()[:60] for x in (keywords or []) if str(x).strip()))[:30]
+    sources = list(dict.fromkeys(str(x).strip()[:1000] for x in (sources or []) if str(x).startswith("https://")))[:10]
     con = db()
-    con.execute("INSERT INTO local_knowledge(question,answer,keywords,sources) VALUES(?,?,?,?)",
+    con.execute("""INSERT INTO local_knowledge(question,answer,keywords,sources,verified)
+                   VALUES(?,?,?,?,?)""",
                 (question, answer, json.dumps(keywords, ensure_ascii=False),
-                 json.dumps(sources, ensure_ascii=False)))
+                 json.dumps(sources, ensure_ascii=False), int(bool(verified))))
     con.commit()
     con.close()
+    # Supabase is a second copy. A temporary Supabase outage must not lose local learning.
     if sb_ready():
-        payload = {"trigger_text": question, "answer_text": answer,
-                   "keywords": keywords, "source_urls": sources, "verified": verified}
-        r = requests.post(f"{SUPABASE_URL}/rest/v1/karen_knowledge",
-                          headers=sb_headers(), json=payload, timeout=20)
-        if not r.ok:
-            raise RuntimeError(f"Supabase save failed ({r.status_code}): {r.text[:500]}")
+        try:
+            payload = {"trigger_text": question, "answer_text": answer,
+                       "keywords": keywords, "source_urls": sources,
+                       "verified": bool(verified)}
+            r = requests.post(SUPABASE_URL + "/rest/v1/karen_knowledge",
+                              headers={**sb_headers(), "Prefer":"return=minimal"},
+                              json=payload, timeout=12)
+            if not r.ok:
+                return {"local_saved": True, "supabase_saved": False,
+                        "supabase_error": f"HTTP {r.status_code}: {r.text[:180]}"}
+            return {"local_saved": True, "supabase_saved": True}
+        except requests.RequestException as exc:
+            return {"local_saved": True, "supabase_saved": False,
+                    "supabase_error": str(exc)[:180]}
+    return {"local_saved": True, "supabase_saved": False, "supabase_error": "Supabase تنظیم نشده است."}
 
 def get_knowledge(limit=250):
     rows = []
     con = db()
-    rows.extend([dict(x) for x in con.execute(
-        "SELECT question,answer,keywords,sources,created_at FROM local_knowledge ORDER BY id DESC LIMIT ?",
-        (limit,)).fetchall()])
+    local = con.execute(
+        "SELECT question,answer,keywords,sources,verified,created_at FROM local_knowledge ORDER BY id DESC LIMIT ?",
+        (limit,)).fetchall()
+    rows.extend([dict(x) for x in local])
     con.close()
     if sb_ready():
-        r = requests.get(f"{SUPABASE_URL}/rest/v1/karen_knowledge",
-                         headers=sb_headers(),
-                         params={"select":"trigger_text,answer_text,keywords,source_urls,created_at",
-                                 "order":"created_at.desc","limit":str(limit)}, timeout=20)
-        if r.ok:
-            for x in r.json():
-                rows.append({"question":x.get("trigger_text",""),
-                             "answer":x.get("answer_text",""),
-                             "keywords":json.dumps(x.get("keywords") or [],ensure_ascii=False),
-                             "sources":json.dumps(x.get("source_urls") or [],ensure_ascii=False),
-                             "created_at":x.get("created_at","")})
-    return rows
-
-def tokens(s):
-    return set(re.findall(r"[\w+#.-]{2,}", (s or "").lower()))
+        try:
+            r = requests.get(SUPABASE_URL + "/rest/v1/karen_knowledge",
+                headers=sb_headers(),
+                params={"select":"trigger_text,answer_text,keywords,source_urls,verified,created_at",
+                        "order":"created_at.desc","limit":str(limit)}, timeout=12)
+            if r.ok:
+                for x in r.json():
+                    rows.append({"question":x.get("trigger_text",""),
+                        "answer":x.get("answer_text",""),
+                        "keywords":json.dumps(x.get("keywords") or [], ensure_ascii=False),
+                        "sources":json.dumps(x.get("source_urls") or [], ensure_ascii=False),
+                        "verified":bool(x.get("verified",False)),
+                        "created_at":x.get("created_at","")})
+        except (requests.RequestException, ValueError):
+            pass
+    # Deduplicate local + remote copies.
+    unique, seen = [], set()
+    for row in rows:
+        key = (row.get("question","").strip(), row.get("answer","").strip())
+        if key not in seen:
+            seen.add(key)
+            unique.append(row)
+    return unique[:limit * 2]
 
 def find_memory(question):
     q = tokens(question)
-    best, score = None, 0
+    if not q:
+        return None
+    best, best_score = None, 0.0
     for item in get_knowledge():
         try:
-            kw = item.get("keywords","[]")
-            kw = json.loads(kw) if isinstance(kw,str) else kw
-        except Exception:
+            kw = item.get("keywords", "[]")
+            kw = json.loads(kw) if isinstance(kw, str) else kw
+        except (ValueError, TypeError):
             kw = []
-        searchable = tokens(item.get("question","") + " " + item.get("answer","") + " " + " ".join(kw))
-        overlap = len(q & searchable) / max(1, len(q))
-        if overlap > score:
-            best, score = item, overlap
-    if best and score >= 0.45:
-        return best
-    return None
-
-from ddgs import DDGS
+        hay = tokens(item.get("question","") + " " + item.get("answer","") + " " + " ".join(kw))
+        overlap = len(q & hay) / max(1, len(q))
+        # Small preference for entries manually reviewed by the admin.
+        score = overlap + (0.08 if item.get("verified") in (True, 1, "true") else 0)
+        if score > best_score:
+            best, best_score = item, score
+    return best if best and best_score >= 0.42 else None
 
 def search_web(query, max_results=5):
-    results = DDGS().text(
-        query,
-        max_results=max_results,
-        backend="auto",
-        region="wt-wt",
-        safesearch="moderate"
-    )
-
-    output = []
-
-    for item in results:
-        output.append({
-            "title": item.get("title", ""),
-            "url": item.get("href", ""),
-            "snippet": item.get("body", "")
-        })
-
-    return output
-
-
+    """Try providers separately. One broken provider must not abort all search."""
+    errors = []
+    for backend in SEARCH_BACKENDS:
+        try:
+            raw = DDGS().text(query, max_results=max_results, backend=backend,
+                              region="wt-wt", safesearch="moderate")
+            output = []
+            for item in raw or []:
+                url = item.get("href") or item.get("url") or ""
+                if not url.startswith("https://"):
+                    continue
+                output.append({"title":str(item.get("title") or "بدون عنوان")[:300],
+                               "url":url[:1000],
+                               "snippet":str(item.get("body") or item.get("snippet") or "")[:1800]})
+            if output:
+                return output, {"backend":backend, "errors":errors}
+            errors.append(backend + ": no results")
+        except Exception as exc:
+            errors.append(backend + ": " + str(exc).replace("\n"," ")[:180])
+    return [], {"backend":None, "errors":errors}
 
 def extract_page(url):
-    parsed = urlparse(url)
-    if parsed.scheme != "https" or not parsed.hostname:
+    # Fetch only HTTPS public IP destinations; do not follow redirects.
+    try:
+        parsed = urlparse(url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            return ""
+        host = parsed.hostname
+        addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        if not addresses:
+            return ""
+        for addr in addresses:
+            ip = ipaddress.ip_address(addr[4][0])
+            if not ip.is_global:
+                return ""
+        response = requests.get(url, headers={"User-Agent":"Mozilla/5.0 KAREN-AI/0.4.1"},
+                                timeout=8, allow_redirects=False, stream=True)
+        if response.status_code != 200 or "text/html" not in response.headers.get("content-type","").lower():
+            response.close()
+            return ""
+        body = response.raw.read(700_000, decode_content=True)
+        response.close()
+        soup = BeautifulSoup(body, "html.parser")
+        for tag in soup(["script","style","nav","footer","header","noscript","form"]):
+            tag.decompose()
+        return re.sub(r"\s+", " ", soup.get_text(" ", strip=True))[:2500]
+    except Exception:
         return ""
-    # Fetch only ordinary public web pages; block local/private hosts.
-    host = parsed.hostname.lower()
-    if host in {"localhost","127.0.0.1"} or host.endswith(".local"):
-        return ""
-    r = requests.get(url, headers={"User-Agent":"Mozilla/5.0 (compatible; KAREN-AI/0.4)"},
-                     timeout=12, allow_redirects=True)
-    if not r.ok or "text/html" not in r.headers.get("content-type","").lower():
-        return ""
-    soup = BeautifulSoup(r.text[:1_500_000], "html.parser")
-    for tag in soup(["script","style","nav","footer","header","noscript","form"]):
-        tag.decompose()
-    text = re.sub(r"\s+", " ", soup.get_text(" ",strip=True))
-    return text[:3500]
 
-def make_research_answer(question, results):
-    # This is an extractive research digest, not a human-level language model.
+def make_research_answer(results):
     chunks = []
     for item in results[:4]:
         snippet = item.get("snippet","").strip()
         if not snippet:
-            try:
-                snippet = extract_page(item["url"])[:650]
-            except Exception:
-                snippet = ""
+            snippet = extract_page(item["url"])[:600]
         if snippet:
-            chunks.append(f"• {item['title']}: {snippet[:650]}")
+            chunks.append(f"• {item['title']}: {snippet[:600]}")
     if not chunks:
-        return ("در جست‌وجو منبع قابل‌استفاده‌ای پیدا نکردم. سؤال را دقیق‌تر بپرس یا "
-                "اطلاعات را از پنل مدیر به من آموزش بده.")
-    return ("من این موضوع را در وب بررسی کردم. خلاصه‌ی اولیه‌ی منابع:\n\n" +
-            "\n\n".join(chunks) +
-            "\n\nاین پاسخ یک خلاصه‌ی استخراجی از منابع است، نه نتیجه‌ی یک مدل زبانی "
-            "پیشرفته؛ اطلاعات مهم را با منابع اصلی بررسی کن.")
+        return ""
+    return ("نتیجهٔ اولیهٔ جست‌وجوی وب:\n\n" + "\n\n".join(chunks) +
+            "\n\nتوجه: این یافته‌ها هنوز تأیید نشده‌اند؛ برای اطلاعات مهم، منبع اصلی را بررسی کن.")
 
-def safe_code_check(text):
-    # Syntax-only validation; never executes submitted code.
+def safe_code_check(code):
+    import ast
     try:
-        import ast
-        ast.parse(text)
+        ast.parse(code)
         return {"language":"python","valid_syntax":True,
-                "note":"فقط ساختار نحوی بررسی شد؛ کد اجرا نشده است."}
-    except SyntaxError as e:
+                "note":"فقط نحو بررسی شد؛ کد اجرا نشده است."}
+    except SyntaxError as exc:
         return {"language":"python","valid_syntax":False,
-                "error":f"خط {e.lineno}: {e.msg}"}
+                "error":f"خط {exc.lineno}: {exc.msg}"}
 
 class ChatInput(BaseModel):
     message: str = Field(min_length=1, max_length=2500)
@@ -201,73 +247,82 @@ def admin():
 
 @app.get("/health")
 def health():
-    return {"ok":True,"name":APP_NAME,"version":VERSION,
-            "supabase_configured":sb_ready(),"web_search":"DuckDuckGo HTML"}
+    return {"ok":True, "name":APP_NAME, "version":VERSION,
+            "supabase_configured":sb_ready(), "search_backends":list(SEARCH_BACKENDS)}
 
 @app.get("/api/status")
 def status():
-    # Keep the status indicator fast: do not wait for a remote Supabase request.
     con = db()
     count = con.execute("SELECT COUNT(*) FROM local_knowledge").fetchone()[0]
     con.close()
-    return {"name":APP_NAME,"version":VERSION,"knowledge_items":count,
+    return {"name":APP_NAME, "version":VERSION, "local_knowledge_items":count,
             "supabase_configured":sb_ready(),
-            "learning_mode":"research + retrieval + reviewed memory",
-            "model_note":"No neural model training is performed in v0.4."}
+            "learning_mode":"web research + retrieval + reviewed memory",
+            "search_backends":list(SEARCH_BACKENDS),
+            "model_note":"این نسخه مدل عصبی بزرگ آموزش نمی‌دهد؛ جست‌وجو و بازیابی دانش انجام می‌دهد."}
 
 @app.post("/api/chat")
 def chat(body: ChatInput):
     item = find_memory(body.message)
     if item:
-        return {"answer":item["answer"],"mode":"memory",
-                "sources":json.loads(item.get("sources") or "[]") if isinstance(item.get("sources"),str) else item.get("sources",[])}
+        try:
+            sources = json.loads(item.get("sources") or "[]") if isinstance(item.get("sources"),str) else item.get("sources",[])
+        except ValueError:
+            sources = []
+        return {"answer":item["answer"], "mode":"memory", "verified":bool(item.get("verified",False)),
+                "sources":sources}
     if not body.allow_web:
-        return {"answer":"این موضوع هنوز در حافظه‌ام نیست. اجازه جست‌وجوی وب داده نشده است.",
+        return {"answer":"این موضوع در حافظه پیدا نشد و اجازهٔ جست‌وجوی وب هم فعال نیست.",
                 "mode":"not_found","sources":[]}
-    try:
-        results = search_web(body.message)
-        answer = make_research_answer(body.message, results)
-        urls = [x["url"] for x in results]
-        # Web findings are stored as unverified, so they are not silently treated as trusted facts.
-        save_knowledge(body.message, answer,
-                       keywords=list(tokens(body.message))[:20],
-                       sources=urls, verified=False)
-        return {"answer":answer,"mode":"web_research_unverified",
-                "sources":results,"saved":True,
-                "notice":"یافته وب ذخیره شد اما هنوز تأییدشده نیست."}
-    except Exception as e:
-        return {"answer":f"جست‌وجوی وب فعلاً موفق نشد: {str(e)[:250]}",
-                "mode":"search_error","sources":[]}
+    results, diagnostics = search_web(body.message)
+    if not results:
+        detail = "؛ ".join(diagnostics["errors"][:3]) or "هیچ نتیجه‌ای از موتورهای جست‌وجو دریافت نشد."
+        return {"answer":"فعلاً نتوانستم از وب نتیجه بگیرم. احتمال دارد دسترسی شبکه یا DNS هاست محدود باشد.\n\nجزئیات: " + detail,
+                "mode":"search_error","sources":[],"saved":False,"diagnostics":diagnostics}
+    answer = make_research_answer(results)
+    if not answer:
+        return {"answer":"موتور جست‌وجو نتیجه داد، اما متن قابل‌استفاده‌ای پیدا نشد. چیزی ذخیره نکردم.",
+                "mode":"empty_content","sources":results,"saved":False,"diagnostics":diagnostics}
+    saved = save_knowledge(body.message, answer, list(tokens(body.message))[:20],
+                           [x["url"] for x in results], verified=False)
+    return {"answer":answer,"mode":"web_research_unverified","sources":results,
+            "saved":True,"save_status":saved,"diagnostics":diagnostics,
+            "notice":"این یافته ذخیره شده اما هنوز تأیید نشده است."}
 
 @app.post("/api/research")
 def research(body: ResearchInput, authorization: Optional[str] = Header(default=None)):
     require_admin(authorization)
-    results = search_web(body.query)
-    answer = make_research_answer(body.query, results)
-    save_knowledge(body.query, answer, list(tokens(body.query))[:20],
-                   [x["url"] for x in results], verified=False)
-    return {"answer":answer,"results":results,"saved":True,"verified":False}
+    results, diagnostics = search_web(body.query)
+    if not results:
+        raise HTTPException(502, {"message":"جست‌وجو ناموفق بود؛ چیزی ذخیره نشد.","diagnostics":diagnostics})
+    answer = make_research_answer(results)
+    if not answer:
+        raise HTTPException(502, "نتیجهٔ قابل‌استفاده‌ای برای ذخیره پیدا نشد.")
+    saved = save_knowledge(body.query, answer, list(tokens(body.query))[:20],
+                           [x["url"] for x in results], verified=False)
+    return {"answer":answer,"results":results,"saved":True,"verified":False,
+            "save_status":saved,"diagnostics":diagnostics}
 
 @app.post("/api/teach")
 def teach(body: LearnInput, authorization: Optional[str] = Header(default=None)):
     require_admin(authorization)
-    save_knowledge(body.question, body.answer, body.keywords, body.sources, body.verified)
-    return {"ok":True,"saved":True,"verified":body.verified}
+    result = save_knowledge(body.question, body.answer, body.keywords, body.sources, body.verified)
+    return {"ok":True,"saved":True,"verified":body.verified,"save_status":result}
 
 @app.get("/api/skills")
 def skills():
     return {"skills":[
-        {"name":"web_research","status":"enabled","description":"جست‌وجو و خلاصه‌سازی استخراجی وب"},
-        {"name":"long_term_memory","status":"enabled","description":"حافظه محلی و Supabase"},
-        {"name":"knowledge_learning","status":"enabled","description":"ذخیره دانش با وضعیت تأیید"},
-        {"name":"python_syntax_check","status":"enabled","description":"بررسی نحوی پایتون بدون اجرا"}
+        {"name":"multi_backend_web_search","status":"enabled","description":"تلاش جداگانه با چند موتور جست‌وجو"},
+        {"name":"long_term_memory","status":"enabled","description":"SQLite و Supabase"},
+        {"name":"reviewed_knowledge","status":"enabled","description":"تفکیک دانش تأییدشده و تأییدنشده"},
+        {"name":"python_syntax_check","status":"enabled","description":"بررسی نحو پایتون بدون اجرای کد"}
     ]}
 
 @app.post("/api/check-code")
 def check_code(body: dict):
     code = str(body.get("code",""))
     if len(code) > 12000:
-        raise HTTPException(413,"Code too long")
+        raise HTTPException(413, "Code too long")
     return safe_code_check(code)
 
 @app.get("/api/memory")

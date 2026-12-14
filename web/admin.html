@@ -1,2 +1,17 @@
 <!doctype html>
-<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KAREN Admin</title><link rel="stylesheet" href="/static/style.css"></head><body><main class="wrap"><header><div class="orb">K</div><div><h1>پنل آموزش KAREN</h1><p>مدیریت دانش و حافظه</p></div><a href="/">بازگشت</a></header><section class="panel"><label>توکن مدیر (فقط در همین صفحه وارد کن)</label><input id="token" type="password" placeholder="KAREN_API_TOKEN"><label>سؤال یا موضوع</label><input id="q" placeholder="مثلاً HTML چیست؟"><label>پاسخ آموزشی</label><textarea id="a" rows="7" placeholder="پاسخ دقیق و قابل اعتماد..."></textarea><label>کلیدواژه‌ها (با ویرگول جدا کن)</label><input id="kw" placeholder="html, web, programming"><label class="check"><input id="verified" type="checkbox"> این دانش را بررسی و تأیید کرده‌ام</label><button id="save">ذخیره آموزش</button><p id="result"></p></section><section class="panel"><h2>وضعیت سیستم</h2><pre id="status">...</pre></section></main><script src="/static/admin.js"></script></body></html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KAREN · Admin</title><link rel="stylesheet" href="/static/style.css?v=041"></head>
+<body><main class="wrap"><header class="topbar"><div class="brand"><div class="orb">K</div><div><h1>پنل مدیریت KAREN</h1><p>آموزش و بررسی حافظه</p></div></div><a class="admin-link" href="/">بازگشت به گفتگو ↗</a></header>
+<section class="hero compact"><div class="eyebrow">ADMIN CONTROL</div><h2>مدیریت دانش</h2><p>اطلاعات معتبر را آموزش بده یا نتایج تحقیق را بررسی کن.</p></section>
+<section class="panel admin-panel">
+<label for="token">توکن مدیر</label><input id="token" type="password" autocomplete="off" placeholder="KAREN_API_TOKEN">
+<div class="divider"></div><h3>آموزش مستقیم</h3>
+<label for="q">سؤال یا موضوع</label><input id="q" placeholder="مثلاً HTML چیست؟">
+<label for="a">پاسخ</label><textarea id="a" rows="6" placeholder="پاسخ دقیق و قابل اعتماد..."></textarea>
+<label for="kw">کلیدواژه‌ها</label><input id="kw" placeholder="html, وب, برنامه‌نویسی">
+<label class="check"><input id="verified" type="checkbox"> این پاسخ را بررسی و تأیید کرده‌ام</label>
+<button id="save" type="button">ذخیره آموزش</button><p id="result" class="result"></p>
+<div class="divider"></div><h3>تحقیق وب</h3><label for="research">موضوع جست‌وجو</label><input id="research" placeholder="موضوعی که می‌خواهی بررسی شود">
+<button id="doResearch" type="button" class="secondary">شروع تحقیق</button><pre id="researchResult" class="result"></pre>
+</section>
+<section class="panel"><h3>وضعیت سیستم</h3><pre id="status">در حال دریافت...</pre></section>
+<script src="/static/admin.js?v=041" defer></script></main></body></html>

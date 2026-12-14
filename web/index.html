@@ -1,6 +1,20 @@
 <!doctype html>
-<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>KAREN AI v0.4</title><link rel="stylesheet" href="/static/style.css"></head>
-<body><main class="wrap"><header><div class="orb">K</div><div><h1>KAREN AI</h1><p>Autonomous Learning Brain · v0.4</p></div><a href="/admin">پنل مدیر</a></header>
-<section class="panel"><div class="status" id="status">در حال اتصال...</div><div id="chat" class="chat"><div class="bubble bot">سلام! سؤال خودت را بپرس. اگر پاسخ در حافظه نباشد، تلاش می‌کنم در وب تحقیق کنم و نتیجه را با وضعیت تأییدنشده ذخیره کنم.</div></div>
-<form id="form" onsubmit="return false;"><textarea id="message" rows="2" placeholder="مثلاً پایتون چیست؟" required></textarea><label class="check"><input id="web" type="checkbox" checked> اگر نمی‌دانم در وب جست‌وجو کن</label><button id="send" type="submit">ارسال سؤال</button></form></section>
-<p class="foot">نسخه آزمایشی: جست‌وجو و حافظه دارد؛ هنوز مدل زبانی مستقل یا آموزش وزن‌های عصبی نیست.</p></main><script src="/static/app.js" defer></script></body></html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#090d1b"><title>KAREN AI · v0.4.1</title>
+<link rel="stylesheet" href="/static/style.css?v=041">
+</head>
+<body>
+<main class="wrap">
+<header class="topbar"><div class="brand"><div class="orb">K</div><div><h1>KAREN AI</h1><p>RESEARCH · MEMORY · LEARNING <span>v0.4.1</span></p></div></div><a class="admin-link" href="/admin">پنل مدیریت ↗</a></header>
+<section class="hero"><div class="eyebrow">KAREN INTELLIGENCE SYSTEM</div><h2>سلام، من کارن هستم.</h2><p>از حافظه‌ام پاسخ می‌دهم؛ اگر چیزی ندانم، تلاش می‌کنم در وب جست‌وجو کنم.</p></section>
+<section class="panel">
+<div class="status-line"><span class="pulse"></span><span id="status">در حال بررسی وضعیت سرور...</span></div>
+<div id="chat" class="chat" aria-live="polite"><div class="bubble bot"><b>KAREN</b><p>سؤالت را بنویس. نتایج وب قبل از تأیید مدیر، قابل‌اعتماد قطعی محسوب نمی‌شوند.</p></div></div>
+<div class="composer"><textarea id="message" rows="2" maxlength="2500" placeholder="از کارن چیزی بپرس..." aria-label="پیام"></textarea>
+<div class="composer-bottom"><label class="check"><input id="web" type="checkbox" checked> در صورت نیاز در وب جست‌وجو کن</label><button id="send" type="button">ارسال پیام <span>➤</span></button></div></div>
+</section>
+<p class="foot">نسخهٔ آزمایشی · جست‌وجو و حافظهٔ دانش، نه یک مدل زبانی بزرگِ آموزش‌دیده</p>
+</main><script src="/static/app.js?v=041" defer></script>
+</body></html>

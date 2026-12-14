@@ -1,99 +1,68 @@
-const form = document.querySelector("#form");
-const chat = document.querySelector("#chat");
-const msg = document.querySelector("#message");
-const statusBox = document.querySelector("#status");
-const sendButton = document.querySelector("#send");
+(() => {
+"use strict";
+const $ = (s) => document.querySelector(s);
+const chat = $("#chat"), msg = $("#message"), send = $("#send"), statusBox = $("#status");
 
 function bubble(text, who = "bot") {
-  const d = document.createElement("div");
-  d.className = "bubble " + who;
-  d.textContent = text;
-  chat.appendChild(d);
+  const node = document.createElement("article");
+  node.className = "bubble " + who;
+  const label = document.createElement("strong");
+  label.textContent = who === "user" ? "شما" : "KAREN";
+  const body = document.createElement("p");
+  body.textContent = text;
+  node.append(label, body);
+  chat.appendChild(node);
   chat.scrollTop = chat.scrollHeight;
-  return d;
+  return body;
 }
-
 async function loadStatus() {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const response = await fetch("/api/status", {
-      method: "GET",
-      cache: "no-store",
-      signal: controller.signal
-    });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    const data = await response.json();
-    statusBox.textContent =
-      `حافظه: ${data.knowledge_items ?? "؟"} مورد · Supabase: ${data.supabase_configured ? "متصل" : "تنظیم نشده"}`;
-  } catch (error) {
-    statusBox.textContent = error.name === "AbortError"
-      ? "سرور دیر پاسخ می‌دهد؛ ارسال سؤال همچنان امکان‌پذیر است."
-      : "وضعیت سرور دریافت نشد؛ اتصال را بررسی کن.";
-  } finally {
-    clearTimeout(timer);
+    const r = await fetch("/api/status", {cache:"no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    statusBox.textContent = `آنلاین · حافظهٔ محلی: ${d.local_knowledge_items} · Supabase: ${d.supabase_configured ? "تنظیم شده" : "تنظیم نشده"}`;
+  } catch {
+    statusBox.textContent = "وضعیت سرور دریافت نشد؛ ممکن است سرور در حال بیدارشدن باشد.";
   }
 }
-
-form.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  event.stopPropagation();
-
+async function sendMessage() {
   const question = msg.value.trim();
-  if (!question || sendButton.disabled) return;
-
+  if (!question || send.disabled) return;
   bubble(question, "user");
   msg.value = "";
-  const waiting = bubble("دارم بررسی می‌کنم...");
-  sendButton.disabled = true;
-  sendButton.textContent = "در حال بررسی...";
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 65000);
-
+  const answer = bubble("در حال بررسی حافظه و جست‌وجوی وب...", "bot");
+  send.disabled = true;
+  send.textContent = "در حال پردازش...";
   try {
-    const response = await fetch("/api/chat", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        message: question,
-        allow_web: document.querySelector("#web").checked
-      }),
-      signal: controller.signal
-    });
-
-    const raw = await response.text();
-    let data;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 70000);
+    let response;
     try {
-      data = JSON.parse(raw);
-    } catch {
-      throw new Error(`پاسخ سرور قابل‌خواندن نیست (HTTP ${response.status})`);
-    }
-
-    if (!response.ok) {
-      throw new Error(data.detail || data.error || `خطای سرور: ${response.status}`);
-    }
-
-    waiting.textContent = data.answer || "سرور پاسخ خالی فرستاد.";
-    if (data.mode === "web_research_unverified") {
-      waiting.textContent += "\n\n⚠️ این اطلاعات ذخیره شده اما هنوز تأیید نشده است.";
-    }
+      response = await fetch("/api/chat", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({message:question, allow_web:$("#web").checked}),
+        signal:controller.signal
+      });
+    } finally { clearTimeout(timeout); }
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || "خطای سرور " + response.status);
+    answer.textContent = data.answer || "پاسخی دریافت نشد.";
+    if (data.mode === "web_research_unverified") answer.textContent += "\n\n⚠️ این اطلاعات هنوز تأیید نشده است.";
+    if (data.mode === "search_error") answer.textContent += "\n\nهیچ اطلاعاتی ذخیره نشد.";
     if (Array.isArray(data.sources) && data.sources.length) {
-      waiting.textContent += "\n\nمنابع:\n" +
-        data.sources.map((source, index) =>
-          `${index + 1}. ${source.title || "منبع"} — ${source.url || ""}`
-        ).join("\n");
+      answer.textContent += "\n\nمنابع:\n" + data.sources.map((s,i)=>`${i+1}. ${s.title} — ${s.url}`).join("\n");
     }
-  } catch (error) {
-    waiting.textContent = error.name === "AbortError"
-      ? "زمان پاسخ‌گویی سرور بیش از حد طول کشید. دوباره تلاش کن."
-      : "خطا در ارتباط با سرور: " + error.message;
+  } catch (err) {
+    answer.textContent = err.name === "AbortError" ? "پاسخ سرور بیش از حد طول کشید؛ دوباره تلاش کن." : "خطا: " + (err.message || "اتصال برقرار نشد");
   } finally {
-    clearTimeout(timer);
-    sendButton.disabled = false;
-    sendButton.textContent = "ارسال سؤال";
+    send.disabled = false;
+    send.innerHTML = 'ارسال پیام <span>➤</span>';
     msg.focus();
   }
+}
+send.addEventListener("click", sendMessage);
+msg.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); sendMessage(); }
 });
-
 loadStatus();
+})();
