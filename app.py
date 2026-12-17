@@ -10,21 +10,20 @@ from urllib.parse import urlparse
 
 import requests
 from bs4 import BeautifulSoup
-from ddgs import DDGS
+from search_engine import search_web
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 APP_NAME = "KAREN AI"
-VERSION = "0.4.1"
+VERSION = "0.5.0"
 DATA_DIR = Path(os.getenv("DATA_DIR", "data"))
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "karen_local.sqlite3"
 TOKEN = os.getenv("KAREN_API_TOKEN", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
-SEARCH_BACKENDS = ("duckduckgo", "bing", "brave", "google")
 
 app = FastAPI(title=APP_NAME, version=VERSION,
               description="Experimental web research and knowledge retrieval")
@@ -132,45 +131,31 @@ def get_knowledge(limit=250):
     return unique[:limit * 2]
 
 def find_memory(question):
-    q = tokens(question)
+    # Exact learned answers and reviewed knowledge only; ignore raw web dumps.
+    qn = normalize(question).strip(" ؟?!.,،")
+    q = tokens(qn)
     if not q:
         return None
     best, best_score = None, 0.0
     for item in get_knowledge():
+        stored_q = normalize(item.get("question", "")).strip(" ؟?!.,،")
+        verified = item.get("verified") in (True, 1, "true")
+        answer_text = normalize(item.get("answer", ""))
+        if not verified and "نتیجهٔ اولیهٔ جست‌وجوی وب" in answer_text:
+            continue
         try:
             kw = item.get("keywords", "[]")
             kw = json.loads(kw) if isinstance(kw, str) else kw
         except (ValueError, TypeError):
             kw = []
-        hay = tokens(item.get("question","") + " " + item.get("answer","") + " " + " ".join(kw))
+        hay = tokens(stored_q + " " + " ".join(kw))
         overlap = len(q & hay) / max(1, len(q))
-        # Small preference for entries manually reviewed by the admin.
-        score = overlap + (0.08 if item.get("verified") in (True, 1, "true") else 0)
+        score = 1.0 if stored_q == qn else overlap
+        if verified:
+            score += 0.12
         if score > best_score:
             best, best_score = item, score
-    return best if best and best_score >= 0.42 else None
-
-def search_web(query, max_results=5):
-    """Try providers separately. One broken provider must not abort all search."""
-    errors = []
-    for backend in SEARCH_BACKENDS:
-        try:
-            raw = DDGS().text(query, max_results=max_results, backend=backend,
-                              region="wt-wt", safesearch="moderate")
-            output = []
-            for item in raw or []:
-                url = item.get("href") or item.get("url") or ""
-                if not url.startswith("https://"):
-                    continue
-                output.append({"title":str(item.get("title") or "بدون عنوان")[:300],
-                               "url":url[:1000],
-                               "snippet":str(item.get("body") or item.get("snippet") or "")[:1800]})
-            if output:
-                return output, {"backend":backend, "errors":errors}
-            errors.append(backend + ": no results")
-        except Exception as exc:
-            errors.append(backend + ": " + str(exc).replace("\n"," ")[:180])
-    return [], {"backend":None, "errors":errors}
+    return best if best and best_score >= 0.78 else None
 
 def extract_page(url):
     # Fetch only HTTPS public IP destinations; do not follow redirects.
@@ -248,7 +233,7 @@ def admin():
 @app.get("/health")
 def health():
     return {"ok":True, "name":APP_NAME, "version":VERSION,
-            "supabase_configured":sb_ready(), "search_backends":list(SEARCH_BACKENDS)}
+            "supabase_configured":sb_ready(), "search_backends":["DDGS multi-engine"], "search_features":["query expansion","relevance ranking","deduplication","source diversity"]}
 
 @app.get("/api/status")
 def status():
@@ -258,7 +243,7 @@ def status():
     return {"name":APP_NAME, "version":VERSION, "local_knowledge_items":count,
             "supabase_configured":sb_ready(),
             "learning_mode":"web research + retrieval + reviewed memory",
-            "search_backends":list(SEARCH_BACKENDS),
+            "search_backends":["DDGS multi-engine"], "search_features":["query expansion","relevance ranking","deduplication","source diversity"],
             "model_note":"این نسخه مدل عصبی بزرگ آموزش نمی‌دهد؛ جست‌وجو و بازیابی دانش انجام می‌دهد."}
 
 @app.post("/api/chat")
@@ -312,7 +297,7 @@ def teach(body: LearnInput, authorization: Optional[str] = Header(default=None))
 @app.get("/api/skills")
 def skills():
     return {"skills":[
-        {"name":"multi_backend_web_search","status":"enabled","description":"تلاش جداگانه با چند موتور جست‌وجو"},
+        {"name":"ranked_multi_engine_search","status":"enabled","description":"جست‌وجوی چندموتوره، گسترش عبارت، رتبه‌بندی ارتباط و حذف نتایج تکراری"},
         {"name":"long_term_memory","status":"enabled","description":"SQLite و Supabase"},
         {"name":"reviewed_knowledge","status":"enabled","description":"تفکیک دانش تأییدشده و تأییدنشده"},
         {"name":"python_syntax_check","status":"enabled","description":"بررسی نحو پایتون بدون اجرای کد"}
