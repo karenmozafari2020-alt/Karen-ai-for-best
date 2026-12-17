@@ -1,0 +1,41 @@
+name: Upgrade KAREN AI Search v0.5
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  upgrade-search:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Extract upgrade package
+        run: |
+          test -f KAREN-AI-SEARCH-v0.5.zip
+          mkdir -p .karen-search-update
+          unzip -o KAREN-AI-SEARCH-v0.5.zip -d .karen-search-update
+          cp .karen-search-update/search_engine.py .
+          cp .karen-search-update/upgrade_search.py .
+          mkdir -p tests
+          cp .karen-search-update/tests/test_search_engine.py tests/
+      - name: Apply upgrade
+        run: python upgrade_search.py
+      - name: Install and test
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m unittest discover -s tests -p "test_*.py"
+      - name: Commit changes
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add app.py requirements.txt search_engine.py upgrade_search.py tests/test_search_engine.py
+          git commit -m "Upgrade KAREN AI search engine to v0.5" || echo "No changes to commit"
+          git push
